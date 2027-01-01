@@ -1,4 +1,4 @@
-// Планировщик меню: месяц вперёд, недели, списки покупок (запас на месяц и недельные), закупки, статистика, блюда.
+// Планировщик меню: недельное меню, списки покупок, закупки, статистика, блюда.
 // Данные: S.menu.dishes, S.menu.weeks[понедельник].days[дата], S.menu.months[YYYY-MM], S.menu.purchases.
 
 const MEALS = [['breakfast', 'Завтрак'], ['lunch', 'Обед'], ['dinner', 'Ужин']];
@@ -19,7 +19,7 @@ const TYPE_RU = { breakfast: 'Завтрак', lunch: 'Обед', dinner: 'Уж�
 
 let ctx = null;
 let TAB = 'plan';
-let monthSel = '';
+let weekSel = '';
 let statsMonth = '';
 let libFilter = 'all';
 let libQuery = '';
@@ -86,7 +86,6 @@ const dishesFor = (slot) => dishes().filter((d) => (slot === 'breakfast' ? d.typ
   : slot === 'dinner' ? d.type === 'dinner' : d.type === 'lunch'));
 const weekOf = (mon) => { M().weeks[mon] ||= { days: {}, status: 'draft' }; return M().weeks[mon]; };
 const monthRec = (ym) => { M().months ||= {}; M().months[ym] ||= { status: 'draft', long: null }; return M().months[ym]; };
-const monthConfirmed = (ym) => ((M().months || {})[ym] || {}).status === 'confirmed';
 const dayOf = (iso) => (((M().weeks[mondayOf(iso)] || {}).days || {})[iso]) || {};
 const on = (day, slot) => day[slot + 'On'] !== false;
 
@@ -94,8 +93,8 @@ function setDay(iso, patch) {
   const mon = mondayOf(iso);
   const w = weekOf(mon);
   w.days[iso] = { ...(w.days[iso] || {}), ...patch };
-  const m = (M().months || {})[iso.slice(0, 7)];
-  if (m && m.status === 'confirmed') m.dirty = true;
+  const w = M().weeks[mon];
+  if (w && w.status === 'confirmed') w.listDirty = true;
 }
 
 // Сумма продуктов по дням: a + b на приём; штучные продукты округляются вверх на каждый приём.
@@ -152,67 +151,32 @@ function fillEmpty(ym) {
   return filled;
 }
 
-// Недельный список: только дни подтверждённых месяцев, без товаров длительного хранения.
-function weeklyItems(mon) {
-  return aggregate(weekDays(mon).filter((d) => monthConfirmed(d.slice(0, 7))), (c) => !isLong(c));
-}
+function weeklyItems(mon) { return aggregate(weekDays(mon)); }
 const keptChecks = (oldChecked, items) => Object.fromEntries(Object.keys(oldChecked || {})
   .filter((k) => items.some((i) => itemKey(i) === k)).map((k) => [k, true]));
 
-function confirmMonth(ym) {
-  const m = monthRec(ym);
-  m.status = 'confirmed';
-  m.dirty = false;
-  m.longBought = false;
-  m.long = { items: aggregate(monthDays(ym), isLong), checked: {}, qty: {} };
-  for (const mon of monthWeeks(ym)) {
-    const w = weekOf(mon);
-    if (w.status === 'bought') continue;
-    w.status = 'confirmed';
-    w.listDirty = false;
+function confirmWeek(mon, makeList) {
+  const w = weekOf(mon);
+  w.status = 'confirmed';
+  w.makeList = makeList;
+  w.listDirty = false;
+  if (makeList) {
     w.list = weeklyItems(mon);
     w.checked = {};
     w.qty = {};
+  } else {
+    delete w.list; delete w.checked; delete w.qty;
   }
 }
 
-function refreshMonth(ym) {
-  const m = monthRec(ym);
-  if (m.status !== 'confirmed') return;
-  const longItems = aggregate(monthDays(ym), isLong);
-  m.long = { items: longItems, checked: keptChecks((m.long || {}).checked, longItems), qty: keptQty((m.long || {}).qty, longItems) };
-  m.dirty = false;
-  for (const mon of monthWeeks(ym)) {
-    const w = weekOf(mon);
-    if (w.status === 'bought') continue;
-    const items = weeklyItems(mon);
-    w.list = items;
-    w.checked = keptChecks(w.checked, items);
-    w.qty = keptQty(w.qty, items);
-    w.listDirty = false;
-  }
-}
-
-// Возврат в черновик: меню можно снова редактировать. Записи о закупках в «Финансах» остаются,
-// в меню статусы «куплено» сбрасываются.
-function unlockMonth(ym) {
-  const m = monthRec(ym);
-  const weeks = monthWeeks(ym);
-  m.status = 'draft';
-  m.dirty = false;
-  m.longBought = false;
-  delete m.long;
-  for (const mon of weeks) {
-    const w = M().weeks[mon];
-    if (!w || (w.status !== 'confirmed' && w.status !== 'bought')) continue;
-    if (w.status === 'bought') { w.status = 'draft'; delete w.list; delete w.checked; delete w.qty; delete w.purchaseId; continue; }
-    if (weekDays(mon).some((d) => monthConfirmed(d.slice(0, 7)))) { w.list = weeklyItems(mon); continue; }
-    w.status = 'draft';
-    delete w.list;
-    delete w.checked;
-    delete w.qty;
-  }
-  return null;
+function refreshWeek(mon) {
+  const w = weekOf(mon);
+  if (w.status !== 'confirmed' || w.makeList === false || !w.list) return;
+  const items = weeklyItems(mon);
+  w.list = items;
+  w.checked = keptChecks(w.checked, items);
+  w.qty = keptQty(w.qty, items);
+  w.listDirty = false;
 }
 
 // ---------- разбор чеков (PDF, CSV, TXT, фото) ----------
@@ -349,12 +313,12 @@ function dayRow(iso, locked) {
 // Состояние раскрытия недель: ключ «месяц|понедельник», пока приложение открыто.
 const WEEK_OPEN = new Map();
 
-function weekDetails(mon, ym) {
+function weekDetails(mon) {
   const w = M().weeks[mon] || {};
-  const days = weekDaysIn(mon, ym);
+  const days = weekDays(mon);
   const filled = days.reduce((a, iso) => a + MEALS.filter(([s]) => on(dayOf(iso), s) && dayOf(iso)[s]).length, 0);
   const slots = days.reduce((a, iso) => a + MEALS.filter(([s]) => on(dayOf(iso), s)).length, 0);
-  const key = `${ym}|${mon}`;
+  const key = mon;
   // Раскрытие недели запоминаем: при перерисовке (выбор блюда, галочка) она не должна закрываться сама.
   const isOpen = WEEK_OPEN.has(key) ? WEEK_OPEN.get(key) : weekDays(mon).includes(ctx.todayIso());
   return `<details class="pl-week" data-wk="${key}" ${isOpen ? 'open' : ''}>
@@ -364,28 +328,28 @@ function weekDetails(mon, ym) {
 }
 
 function planHtml() {
-  const ym = monthSel;
-  const m = monthRec(ym);
-  const weeks = monthWeeks(ym);
-  const filled = mealsCount(ym);
-  const slots = slotsCount(ym);
-  const bought = weeks.some((mon) => (M().weeks[mon] || {}).status === 'bought') || m.longBought;
-  const status = m.status === 'confirmed'
-    ? `<span class="pill pill-confirmed">Подтверждён</span>` : '<span class="pill pill-draft">Черновик</span>';
-  const actions = m.status === 'confirmed'
-    ? `${m.dirty ? `<div class="warn-box">Меню изменили после подтверждения. Обновите списки покупок.</div>
-         <button class="btn soft block" data-mact="refresh" data-ym="${ym}">Обновить списки</button>` : ''}
-       <p class="note">Месяц подтверждён: списки созданы во вкладке «Покупки».${bought ? ' Закупки уже учтены в «Финансах»: при возврате записи там останутся.' : ''}</p>
-       <button class="btn soft block" data-mact="unlock" data-ym="${ym}">Вернуть в черновик</button>`
-    : `<button class="btn soft block" data-mact="fill" data-ym="${ym}">Заполнить пустые дни</button>
-       <button class="btn block" data-mact="confirm-month" data-ym="${ym}" ${filled ? '' : 'disabled'}>Подтвердить месяц и создать списки</button>
+  const mon = weekSel;
+  const w = weekOf(mon);
+  const filled = weekDays(mon).reduce((a, iso) => a + MEALS.filter(([s]) => on(dayOf(iso), s) && dayOf(iso)[s]).length, 0);
+  const slots = weekDays(mon).reduce((a, iso) => a + MEALS.filter(([s]) => on(dayOf(iso), s)).length, 0);
+  const confirmed = w.status === 'confirmed' || w.status === 'bought';
+  const hasList = w.makeList !== false && !!w.list;
+  const status = confirmed ? `<span class="pill pill-confirmed">Подтверждена</span>` : '<span class="pill pill-draft">Черновик</span>';
+  const actions = confirmed
+    ? `${w.listDirty && hasList ? `<div class="warn-box">Меню изменили после подтверждения. Обновите список покупок.</div>
+         <button class="btn soft block" data-mact="refresh" data-mon="${mon}">Обновить список</button>` : ''}
+       <p class="note">${hasList ? 'Список покупок сформирован во вкладке «Покупки».' : 'Список покупок для этой недели не создавался.'}</p>
+       <button class="btn soft block" data-mact="unlock" data-mon="${mon}">Вернуть в черновик</button>`
+    : `<button class="btn soft block" data-mact="fill" data-mon="${mon}">Заполнить пустые дни</button>
+       <label class="chk" style="margin:10px 0"><input type="checkbox" id="make-week-list" checked> Сформировать список закупок</label>
+       <button class="btn block" data-mact="confirm-week" data-mon="${mon}" ${filled ? '' : 'disabled'}>Подтвердить неделю</button>
        <p class="note">Автозаполнение берёт блюда из библиотеки. Снимите «едим дома» там, где не будете есть дома, и заполните только остальное.</p>`;
   return `<div class="pl-week-nav">
-      <button class="icon-btn" data-mact="month" data-d="-1" aria-label="Предыдущий месяц">‹</button>
-      <div class="pl-week-title"><strong style="text-transform:capitalize">${esc(monthTitle(ym))}</strong>${status}</div>
-      <button class="icon-btn" data-mact="month" data-d="1" aria-label="Следующий месяц">›</button></div>
+      <button class="icon-btn" data-mact="week" data-d="-1" aria-label="Предыдущая неделя">‹</button>
+      <div class="pl-week-title"><strong>${esc(weekLabel(mon))}</strong>${status}</div>
+      <button class="icon-btn" data-mact="week" data-d="1" aria-label="Следующая неделя">›</button></div>
     <p class="muted" style="margin:0 0 10px">Заполнено приёмов: ${filled} из ${slots}</p>
-    ${weeks.map((mon) => weekDetails(mon, ym)).join('')}
+    ${weekDetails(mon)}
     <div class="pl-actions">${actions}</div>`;
 }
 
@@ -465,23 +429,11 @@ function weekCardHtml(mon, w) {
 
 // Списки покупок переключаются вкладками: запас на месяц и по одной вкладке на неделю.
 function shopHtml() {
-  const ym = monthSel;
-  const m = monthRec(ym);
-  if (m.status !== 'confirmed') {
-    return `<div class="card empty">Сначала подтвердите месяц во вкладке «План». Тогда появятся списки: запас на месяц и по одному списку на каждую неделю.</div>`;
+  const w = M().weeks[weekSel];
+  if (!w || (w.status !== 'confirmed' && w.status !== 'bought') || w.makeList === false || !w.list) {
+    return `<div class="card empty">${w && w.status === 'confirmed' ? 'Для этой недели список закупок не создавался.' : 'Сначала подтвердите неделю и включите формирование списка закупок.'}</div>`;
   }
-  const cards = [{ id: 'long', label: 'Запас', html: longCardHtml(ym, m) }];
-  for (const mon of monthWeeks(ym)) {
-    const w = M().weeks[mon] || {};
-    if (!w.list) continue;
-    cards.push({ id: mon, label: `${w.status === 'bought' ? '✓ ' : ''}Вс ${dmy(shopDayOf(mon))}`, html: weekCardHtml(mon, w) });
-  }
-  const today = ctx.todayIso();
-  const todayWeek = cards.find((c) => c.id !== 'long' && weekDays(c.id).includes(today));
-  const activeId = cards.some((c) => c.id === SHOP_TAB) ? SHOP_TAB : (todayWeek || cards[0]).id;
-  const active = cards.find((c) => c.id === activeId);
-  const tabs = `<div class="shop-tabs" role="tablist">${cards.map((c) => `<button role="tab" aria-selected="${c.id === activeId}" class="${c.id === activeId ? 'active' : ''}" data-stab="${esc(c.id)}">${esc(c.label)}</button>`).join('')}</div>`;
-  return tabs + '<p class="note" style="margin:8px 2px">Количество можно поправить прямо в списке. Очистите поле, чтобы вернуть расчёт по меню.</p>' + active.html;
+  return '<p class="note" style="margin:8px 2px">Количество можно поправить прямо в списке. Очистите поле, чтобы вернуть расчёт по меню.</p>' + weekCardHtml(weekSel, w);
 }
 
 
@@ -816,29 +768,44 @@ function openDishForm(name) {
 // ---------- инициализация и обработчики ----------
 export function plannerInit(context) {
   ctx = context;
-  monthSel = ctx.todayIso().slice(0, 7);
-  statsMonth = monthSel;
+  weekSel = mondayOf(ctx.todayIso());
+  statsMonth = ctx.todayIso().slice(0, 7);
   if (M()) M().months ||= {};
 }
 
 function act(b) {
   const a = b.dataset.mact;
-  const ym = b.dataset.ym;
-  if (a === 'month') monthSel = shiftMonth(monthSel, Number(b.dataset.d));
+  const mon = b.dataset.mon;
+  if (a === 'week') weekSel = addDays(weekSel, Number(b.dataset.d) * 7);
   else if (a === 'stats-month') statsMonth = shiftMonth(statsMonth, Number(b.dataset.d));
   else if (a === 'fill') {
-    const n = fillEmpty(ym);
+    const n = weekDays(mon).reduce((total, iso) => {
+      const w = weekOf(mon), cur = { ...(w.days[iso] || {}) };
+      for (const [slot] of MEALS) {
+        if (!on(cur, slot) || cur[slot]) continue;
+        const pool = dishesFor(slot);
+        if (pool.length) { cur[slot] = pool[Math.floor(Math.random() * pool.length)].name; total++; }
+      }
+      w.days[iso] = cur;
+      return total;
+    }, 0);
     ctx.toast(n ? `Заполнено мест: ${n}` : 'Все места уже заполнены');
   }
-  else if (a === 'confirm-month') { confirmMonth(ym); ctx.toast('Месяц подтверждён, списки созданы'); TAB = 'shop'; }
-  else if (a === 'refresh') { refreshMonth(ym); ctx.toast('Списки обновлены'); }
+  else if (a === 'confirm-week') {
+    const makeList = !!document.querySelector('#make-week-list')?.checked;
+    confirmWeek(mon, makeList);
+    ctx.toast(makeList ? 'Неделя подтверждена, список создан' : 'Неделя подтверждена');
+    if (makeList) TAB = 'shop';
+  }
+  else if (a === 'refresh') { refreshWeek(mon); ctx.toast('Список обновлён'); }
   else if (a === 'unlock') {
-    const bought = monthWeeks(ym).some((mon) => (M().weeks[mon] || {}).status === 'bought');
-    if (bought && !confirm('Есть отмеченные закупки. Они останутся в «Финансах», и при новой закупке расходы задвоятся. Вернуть месяц в черновик?')) return;
-    const err = unlockMonth(ym); ctx.toast(err || 'Месяц снова в черновике: можно редактировать');
+    const w = weekOf(mon);
+    if (w.status === 'bought' && !confirm('Закупка уже записана в «Финансах». При повторной покупке расходы задвоятся. Вернуть неделю в черновик?')) return;
+    w.status = 'draft'; delete w.makeList; delete w.list; delete w.checked; delete w.qty; delete w.purchaseId;
+    ctx.toast('Неделя снова в черновике: можно редактировать');
   }
   else if (a === 'buy-week') { openPurchase({ kind: 'week', mon: b.dataset.mon, label: weekLabel(b.dataset.mon) }); return; }
-  else if (a === 'buy-long') { openPurchase({ kind: 'long', ym, label: `запас на ${monthTitle(ym)}` }); return; }
+  else if (a === 'buy-long') { const ym = b.dataset.ym; openPurchase({ kind: 'long', ym, label: `запас на ${monthTitle(ym)}` }); return; }
   else if (a === 'dish-new') { openDishForm(null); return; }
   else if (a === 'dish-edit') { openDishForm(b.dataset.name); return; }
   ctx.render();

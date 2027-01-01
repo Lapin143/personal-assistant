@@ -1,7 +1,7 @@
-import { plannerHtml, plannerBind, plannerInit, plannerSummaryHtml } from './menu/planner.js?v=b12';
+import { plannerHtml, plannerBind, plannerInit, plannerSummaryHtml } from './menu/planner.js?v=b13';
 import { featuresInit, ensureData, linkCarOps, CAR_CATEGORY, finTabHtml, isFinExtraTab, FIN_TABS, dashTop, cushionHtml, cushionGoalRow, categoryLimitInfo, extraReminders,
   viewLists, FEATURE_ADD, FEATURE_ACTIONS, logEvent,
-  remView, pendingIncomes, pendingIncomeHtml, EXTRA_ADD, EXTRA_ACTIONS_ALL } from './features.js?v=c11';
+  remView, pendingIncomes, pendingIncomeHtml, EXTRA_ADD, EXTRA_ACTIONS_ALL } from './features.js?v=c12';
 import { api, authEnabled, signIn, signOutLocal, validToken, getSession, setAuthLostHandler, economyMode } from './api.js?v=c3';
 import { createSync, allOps, isClosed } from './store.js?v=c9';
 import { iso, todayIso, daysBetween, upcoming, monthSummary, goalPct } from './core.js?v=c3';
@@ -1039,20 +1039,19 @@ function openCloseMonth(ym) {
   const exp = txs.filter((t) => t.type !== 'income').reduce((a, t) => a + (Number(t.amount) || 0), 0);
   plannerCtx.openModal(`Закрыть ${monthName(ym)}`, `
     <p class="setting-desc">Операции за этот месяц заменятся итогами по категориям. Графики, бюджет и вкладка «Год» продолжат показывать суммы,
-      но отдельные операции удалятся из приложения и из облака на всех устройствах. Вернуть их можно будет только из файла-копии, который скачается сейчас.</p>
+      а отдельные операции удалятся из приложения и из облака на всех устройствах.</p>
     <div class="grid-2" style="margin-bottom:12px">
       <div class="stat"><div class="lbl">Доходы</div><div class="val pos">${money(inc)}</div></div>
       <div class="stat"><div class="lbl">Расходы</div><div class="val neg">${money(exp)}</div></div></div>
-    <p class="note">Операций: ${txs.length}. Итоги и удаления будут отправлены в YDB после скачивания копии.</p>
+    <p class="note">Операций: ${txs.length}. Итоги и удаления будут отправлены в YDB.</p>
     <div class="warn-box" id="cm-err" hidden></div>
-    <button class="btn block" id="cm-go">Скачать копию и закрыть месяц</button>`);
+    <button class="btn block" id="cm-go">Закрыть месяц</button>`);
   $('#cm-go').onclick = async () => {
     const btn = $('#cm-go');
     const err = $('#cm-err');
     err.hidden = true;
     btn.disabled = true;
     btn.textContent = 'Закрываю…';
-    downloadJson(`assistant-${ym}.json`, { month: ym, saved_at: new Date().toISOString(), transactions: txs });
     clearTimeout(pushTimer);
     syncBusy = true;
     paintSync();
@@ -1072,7 +1071,7 @@ function openCloseMonth(ym) {
       err.textContent = `Не удалось закрыть месяц: ${r.error}. Данные не потеряны, попробуйте позже.`;
       err.hidden = false;
       btn.disabled = false;
-      btn.textContent = 'Скачать копию и закрыть месяц';
+      btn.textContent = 'Закрыть месяц';
       render();
     }
   };

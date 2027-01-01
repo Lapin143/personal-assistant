@@ -184,7 +184,8 @@ export function cushionHtml() {
     <div class="note" style="margin-top:6px">${c.a.months
       ? `Расчёт по ${c.a.months} закрытым ${monthsWord(c.a.months)}: среднемесячные общие расходы без личных трат. Обновляется при закрытии месяца.`
       : 'Цель появится после того, как вы закроете первый месяц в «Финансах». Считаются средние расходы закрытых месяцев без личных трат.'}</div>
-    <button class="btn" data-act="cushionTopUp">Пополнить подушку&nbsp; +</button></section>`;
+    <div class="row" style="gap:8px;margin-top:10px"><button class="btn" data-act="cushionTopUp">Пополнить&nbsp; +</button>
+      <button class="btn soft" data-act="cushionWithdraw">Снять&nbsp; −</button></div></section>`;
 }
 
 // ---------- Финансы: бюджет, год, отчёт ----------
@@ -482,6 +483,17 @@ export const FEATURE_ACTIONS = {
       if (!o.amt || o.amt <= 0) return 'Введите сумму';
       S().cushion.saved = (Number(S().cushion.saved) || 0) + o.amt;
       logEvent(`Подушка безопасности +${money(o.amt)}`);
+      return null;
+    });
+    return false;
+  },
+  cushionWithdraw: () => {
+    F.openForm('Подушка: снять', [{ k: 'amt', t: 'number', l: 'Сумма' }], (o) => {
+      if (!o.amt || o.amt <= 0) return 'Введите сумму больше нуля';
+      const saved = Number(S().cushion.saved) || 0;
+      if (o.amt > saved) return 'Сумма больше текущего остатка подушки';
+      S().cushion.saved = saved - o.amt;
+      logEvent(`Подушка безопасности −${money(o.amt)}`);
       return null;
     });
     return false;
