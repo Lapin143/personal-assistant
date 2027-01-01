@@ -322,7 +322,9 @@ function weekDetails(mon) {
   const isOpen = WEEK_OPEN.has(key) ? WEEK_OPEN.get(key) : weekDays(mon).includes(ctx.todayIso());
   return `<details class="pl-week" data-wk="${key}" ${isOpen ? 'open' : ''}>
     <summary><span>Неделя ${esc(weekLabel(mon))}</span>
-      <span class="note">${filled} из ${slots}${w.status === 'bought' ? ' · куплено' : ''}</span></summary>
+      <span class="note">${filled} из ${slots}${w.status === 'bought' ? ' · куплено' : ''}</span>
+      <span class="pl-week-expand">Нажмите, чтобы раскрыть ↓</span>
+      <span class="pl-week-collapse">Нажмите, чтобы свернуть ↑</span></summary>
     ${days.map((iso) => dayRow(iso, w.status === 'bought')).join('')}</details>`;
 }
 

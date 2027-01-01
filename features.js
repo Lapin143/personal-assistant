@@ -184,12 +184,11 @@ export function cushionHtml() {
     <div class="note" style="margin-top:6px">${c.a.months
       ? `Расчёт по ${c.a.months} закрытым ${monthsWord(c.a.months)}: среднемесячные общие расходы без личных трат. Обновляется при закрытии месяца.`
       : 'Цель появится после того, как вы закроете первый месяц в «Финансах». Считаются средние расходы закрытых месяцев без личных трат.'}</div>
-    <div class="row" style="gap:8px;margin-top:10px"><button class="btn" data-act="cushionTopUp">Пополнить&nbsp; +</button>
-      <button class="btn soft" data-act="cushionWithdraw">Снять&nbsp; −</button></div></section>`;
+    <button class="btn" style="margin-top:10px" data-act="cushionAdjust">Изменить сумму</button></section>`;
 }
 
 // ---------- Финансы: бюджет, год, отчёт ----------
-export const FIN_TABS = [['incomes', 'Поступления'], ['budget', 'Бюджет'], ['year', 'Год']];
+export const FIN_TABS = [['budget', 'Бюджет'], ['year', 'Год']];
 export const isFinExtraTab = (tab) => FIN_TABS.some(([v]) => v === tab);
 
 export function finTabHtml(tab, month) {
@@ -478,22 +477,16 @@ export const FEATURE_ACTIONS = {
     s.budgetPlans.push({ from, budgets, allowances });
     F.toast(`Лимиты сохранены, действуют с ${monthTitle(from)}`);
   },
-  cushionTopUp: () => {
-    F.openForm('Подушка: пополнить', [{ k: 'amt', t: 'number', l: 'Сумма' }], (o) => {
-      if (!o.amt || o.amt <= 0) return 'Введите сумму';
-      S().cushion.saved = (Number(S().cushion.saved) || 0) + o.amt;
-      logEvent(`Подушка безопасности +${money(o.amt)}`);
-      return null;
-    });
-    return false;
-  },
-  cushionWithdraw: () => {
-    F.openForm('Подушка: снять', [{ k: 'amt', t: 'number', l: 'Сумма' }], (o) => {
+  cushionAdjust: () => {
+    F.openForm('Изменить сумму подушки', [
+      { k: 'type', t: 'select', l: 'Операция', opts: [['income', 'Пополнение'], ['expense', 'Снятие']], v: 'income' },
+      { k: 'amt', t: 'number', l: 'Сумма' }
+    ], (o) => {
       if (!o.amt || o.amt <= 0) return 'Введите сумму больше нуля';
       const saved = Number(S().cushion.saved) || 0;
-      if (o.amt > saved) return 'Сумма больше текущего остатка подушки';
-      S().cushion.saved = saved - o.amt;
-      logEvent(`Подушка безопасности −${money(o.amt)}`);
+      if (o.type === 'expense' && o.amt > saved) return 'Сумма больше текущего остатка подушки';
+      S().cushion.saved = saved + (o.type === 'income' ? o.amt : -o.amt);
+      logEvent(`Подушка безопасности ${o.type === 'income' ? '+' : '−'}${money(o.amt)}`);
       return null;
     });
     return false;

@@ -1,9 +1,9 @@
-import { plannerHtml, plannerBind, plannerInit, plannerSummaryHtml } from './menu/planner.js?v=b14';
+import { plannerHtml, plannerBind, plannerInit, plannerSummaryHtml } from './menu/planner.js?v=b15';
 import { featuresInit, ensureData, linkCarOps, CAR_CATEGORY, finTabHtml, isFinExtraTab, FIN_TABS, dashTop, cushionHtml, cushionGoalRow, categoryLimitInfo, extraReminders,
   viewLists, FEATURE_ADD, FEATURE_ACTIONS, logEvent,
-  remView, pendingIncomes, pendingIncomeHtml, EXTRA_ADD, EXTRA_ACTIONS_ALL } from './features.js?v=c12';
+  remView, pendingIncomes, pendingIncomeHtml, EXTRA_ADD, EXTRA_ACTIONS_ALL } from './features.js?v=c13';
 import { api, authEnabled, signIn, signOutLocal, validToken, getSession, setAuthLostHandler, economyMode } from './api.js?v=c3';
-import { createSync, allOps, isClosed } from './store.js?v=c9';
+import { createSync, allOps, isClosed } from './store.js?v=c10';
 import { iso, todayIso, daysBetween, upcoming, monthSummary, goalPct } from './core.js?v=c3';
 
 // ---------- помощники ----------
@@ -86,7 +86,8 @@ let SEC = 'dash';
 let FIN_MONTH = todayIso().slice(0, 7);
 let FIN_TAB = 'ops';
 let OPS_EXPANDED = false;
-let GOAL_KIND = 'long';
+let GOAL_KIND = 'all';
+let REC_KIND = 'expense';
 
 // Разделы: нижняя панель (5 пунктов) и разделы внутри «Ещё».
 const SECTIONS = [
@@ -169,8 +170,16 @@ function bindCarDefault() {
   const cat = $('#f_category');
   const car = $('#f_carId');
   if (!cat || !car) return;
-  const fill = () => { if (cat.value === CAR_CATEGORY && !car.value) car.value = defaultCarId(); };
+  const type = $('#f_type');
+  const label = document.querySelector('label[for="f_carId"]');
+  const fill = () => {
+    const isCarExpense = cat.value === CAR_CATEGORY && (!type || type.value === 'expense');
+    if (label) label.hidden = !isCarExpense;
+    car.hidden = !isCarExpense;
+    if (isCarExpense && !car.value) car.value = defaultCarId();
+  };
   cat.addEventListener('change', fill);
+  if (type) type.addEventListener('change', fill);
   fill();
 }
 // Поле «Автомобиль» в форме операции: только активные автомобили (и текущий автомобиль операции, даже если он в архиве).
@@ -213,11 +222,10 @@ function resolvePayment(rid, ym, status, fact = {}) {
   S.confirmed[payKey(r, ym)] = { status, at: todayIso() };
 }
 
-function pendingHtml() {
-  const inc = pendingIncomeHtml();
+function pendingPaymentsHtml() {
   const list = pendingPayments();
-  if (!list.length) return inc;
-  return inc + `<div class="card pending">
+  if (!list.length) return '';
+  return `<div class="card pending">
     <div class="setting-title">К подтверждению</div>
     <p class="setting-desc">Проведите платёж, когда он действительно прошёл. Пропущенный в учёт не попадёт.</p>
     ${list.map(({ r, ym, date }) => `<div class="li">
@@ -228,6 +236,7 @@ function pendingHtml() {
       <button class="icon-btn" data-act="paySkip" data-id="${r.id}" data-ym="${ym}" aria-label="Пропустить">${X}</button></div>`).join('')}
   </div>`;
 }
+function pendingHtml() { return pendingIncomeHtml() + pendingPaymentsHtml(); }
 
 // ---------- разделы ----------
 function viewDash() {
@@ -299,19 +308,26 @@ function viewFin() {
         ${ops.length ? shownOps.map(opRow).join('') : '<div class="empty">Операций за месяц нет</div>'}
         ${ops.length > 5 ? `<button class="btn soft ops-toggle" data-act="opsToggle" aria-expanded="${OPS_EXPANDED}">${OPS_EXPANDED ? 'Свернуть список' : `Показать все операции · ${ops.length}`}</button>` : ''}</div>`;
   } else if (FIN_TAB === 'rec') {
-    const monthly = S.recurring.filter((r) => r.active).reduce((a, r) => a + Number(r.amount), 0);
-    body += pendingHtml();
-    body += `<div class="card"><div class="row" style="justify-content:space-between">
-      <div class="setting-title">Регулярные платежи</div><button class="btn" data-act="addRec">+ Платёж</button></div>
-      ${S.recurring.length ? S.recurring.map((r) => `<div class="li">
-        <div class="main"><div class="t">${esc(r.title)}${r.personId ? `<span class="badge-private">${esc(personName(r.personId))}</span>` : ''}</div>
-        <div class="s">${r.day}-го числа · ${esc(r.category || '')}${r.active ? '' : ' · на паузе'}</div></div>
-        <div class="amt">${money(r.amount)}</div>
-        <button class="icon-btn" data-act="editRec" data-id="${r.id}" aria-label="Изменить">${svg('edit', 18)}</button>
-        <button class="icon-btn" data-act="toggleRec" data-id="${r.id}" aria-label="${r.active ? 'Пауза' : 'Возобновить'}">${svg(r.active ? 'pause' : 'play', 18)}</button>
-        <button class="icon-btn" data-act="del" data-coll="recurring" data-id="${r.id}" aria-label="Удалить">${X}</button></div>`).join('')
-        : '<div class="empty">Регулярных платежей нет</div>'}
-      <p class="note">Итого в месяц: ${money(monthly)}</p></div>`;
+    body += `<div class="tabline rec-kind-tabs" role="tablist" aria-label="Регулярные операции">
+      <button role="tab" aria-selected="${REC_KIND === 'expense'}" class="${REC_KIND === 'expense' ? 'active' : ''}" data-act="recKind" data-v="expense">Расходы</button>
+      <button role="tab" aria-selected="${REC_KIND === 'income'}" class="${REC_KIND === 'income' ? 'active' : ''}" data-act="recKind" data-v="income">Доходы</button></div>`;
+    if (REC_KIND === 'income') {
+      body += pendingIncomeHtml() + finTabHtml('incomes', FIN_MONTH);
+    } else {
+      const monthly = S.recurring.filter((r) => r.active).reduce((a, r) => a + Number(r.amount), 0);
+      body += pendingPaymentsHtml();
+      body += `<div class="card"><div class="row" style="justify-content:space-between">
+        <div class="setting-title">Регулярные расходы</div><button class="btn" data-act="addRec">+ Расход</button></div>
+        ${S.recurring.length ? S.recurring.map((r) => `<div class="li">
+          <div class="main"><div class="t">${esc(r.title)}${r.personId ? `<span class="badge-private">${esc(personName(r.personId))}</span>` : ''}</div>
+          <div class="s">${r.day}-го числа · ${esc(r.category || '')}${r.active ? '' : ' · на паузе'}</div></div>
+          <div class="amt">${money(r.amount)}</div>
+          <button class="icon-btn" data-act="editRec" data-id="${r.id}" aria-label="Изменить">${svg('edit', 18)}</button>
+          <button class="icon-btn" data-act="toggleRec" data-id="${r.id}" aria-label="${r.active ? 'Пауза' : 'Возобновить'}">${svg(r.active ? 'pause' : 'play', 18)}</button>
+          <button class="icon-btn" data-act="del" data-coll="recurring" data-id="${r.id}" aria-label="Удалить">${X}</button></div>`).join('')
+          : '<div class="empty">Регулярных расходов нет</div>'}
+        <p class="note">Итого в месяц: ${money(monthly)}</p></div>`;
+    }
   }
   return top + stats + tabs + body;
 }
@@ -337,12 +353,11 @@ function goalCard(g) {
 
 function viewGoals() {
   const tabs = `<div class="tabline">
-      <button class="${GOAL_KIND === 'long' ? 'active' : ''}" data-act="goalKind" data-v="long">Долгосрочные</button>
-      <button class="${GOAL_KIND === 'short' ? 'active' : ''}" data-act="goalKind" data-v="short">Краткосрочные</button>
+      <button class="${GOAL_KIND === 'all' ? 'active' : ''}" data-act="goalKind" data-v="all">Цели</button>
       <button class="${GOAL_KIND === 'wish' ? 'active' : ''}" data-act="goalKind" data-v="wish">Вишлист</button></div>`;
   if (GOAL_KIND === 'wish') return tabs + wishHtml();
-  const list = S.goals.filter((g) => g.kind === GOAL_KIND);
-  return tabs + (GOAL_KIND === 'long' ? cushionHtml() : '') + `<div class="row" style="justify-content:flex-end;margin-bottom:8px"><button class="btn" data-act="addGoal">+ Цель</button></div>
+  const list = S.goals.filter((g) => g.kind !== 'wish');
+  return tabs + cushionHtml() + `<div class="row" style="justify-content:flex-end;margin-bottom:8px"><button class="btn" data-act="addGoal">+ Цель</button></div>
     ${list.length ? list.map(goalCard).join('') : '<div class="card empty">Целей этого типа пока нет</div>'}`;
 }
 
@@ -638,14 +653,15 @@ const ADD = {
     { k: 'amount', t: 'number', l: 'Сумма', ph: '0' },
     { k: 'date', t: 'date', l: 'Дата', v: todayIso() },
     { k: 'category', t: 'select', l: 'Категория', opts: catAll(), v: d.cat && catAll().some(([c]) => c === CAR_CATEGORY) ? CAR_CATEGORY : undefined },
-    ...carField(d.cat ? defaultCarId() : ''),
+    ...carField(d.cat === CAR_CATEGORY ? defaultCarId() : ''),
     { k: 'personId', t: 'select', l: 'Чей', opts: [['', 'Общий'], ...S.people.map((p) => [p.id, p.name])], v: '' },
     { k: 'note', t: 'text', l: 'Комментарий' }
   ], (o) => {
     if (!o.amount || o.amount <= 0) return 'Введите сумму';
     if (!o.date) return 'Укажите дату';
     S.transactions.push({ id: uid(), type: o.type, amount: o.amount, date: o.date, category: o.category || 'Прочее',
-      personId: o.personId, private: false, note: o.note, ...(o.carId ? { carId: o.carId } : {}) });
+      personId: o.personId, private: false, note: o.note,
+      ...(o.type === 'expense' && o.category === CAR_CATEGORY && o.carId ? { carId: o.carId } : {}) });
     logEvent(`${o.type === 'income' ? 'Доход' : 'Расход'} ${money(o.amount)}${o.category ? ' · ' + o.category : ''}`);
     return null;
   }); bindCarDefault(); },
@@ -662,7 +678,6 @@ const ADD = {
     return null;
   }),
   addGoal: () => openForm('Новая цель', [
-    { k: 'kind', t: 'select', l: 'Тип', opts: [['long', 'Долгосрочная'], ['short', 'Краткосрочная']], v: GOAL_KIND === 'short' ? 'short' : 'long' },
     { k: 'title', t: 'text', l: 'Название' },
     { k: 'target', t: 'number', l: 'Нужная сумма' },
     { k: 'saved', t: 'number', l: 'Уже отложено', v: 0 },
@@ -670,7 +685,7 @@ const ADD = {
     { k: 'personId', t: 'select', l: 'Чья', opts: personOpts(), v: '' }
   ], (o) => {
     if (!o.title || !need(o, ['target'])) return 'Введите название и сумму';
-    S.goals.push({ id: uid(), kind: o.kind, title: o.title, target: o.target, saved: o.saved || 0, deadline: o.deadline, personId: o.personId });
+    S.goals.push({ id: uid(), kind: 'long', title: o.title, target: o.target, saved: o.saved || 0, deadline: o.deadline, personId: o.personId });
     return null;
   }),
   addWish: () => openForm('Новое желание', [
@@ -731,6 +746,7 @@ const ACTIONS = {
   finMonth: (d) => { FIN_MONTH = shiftMonth(FIN_MONTH, Number(d.d)); OPS_EXPANDED = false; },
   opsToggle: () => { OPS_EXPANDED = !OPS_EXPANDED; },
   finTab: (d) => { FIN_TAB = d.v; },
+  recKind: (d) => { REC_KIND = d.v; },
   goalKind: (d) => { GOAL_KIND = d.v; },
   del: (d) => {
     if (!confirm('Удалить запись?')) return false;
@@ -754,7 +770,7 @@ const ACTIONS = {
       if (!o.amount || o.amount <= 0) return 'Введите сумму';
       if (!o.date) return 'Укажите дату';
       Object.assign(t, { type: o.type, amount: o.amount, date: o.date, category: o.category || 'Прочее', personId: o.personId, note: o.note });
-      if (o.carId) t.carId = o.carId; else delete t.carId;
+      if (o.type === 'expense' && o.category === CAR_CATEGORY && o.carId) t.carId = o.carId; else delete t.carId;
       logEvent(`Изменена операция: ${money(o.amount)} · ${o.category || 'Прочее'}`);
       return null;
     });

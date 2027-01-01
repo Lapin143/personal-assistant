@@ -68,6 +68,8 @@
 .pl-week summary::-webkit-details-marker{display:none}
 .pl-week summary > span:first-child{flex:1 1 220px;min-width:0}
 .pl-week summary .note{white-space:nowrap}
+.pl-week summary .pl-week-expand,.pl-week summary .pl-week-collapse{flex:0 0 100%;font-size:13px;font-weight:600;color:var(--sub)}
+.pl-week[open] summary .pl-week-expand,.pl-week:not([open]) summary .pl-week-collapse{display:none}
 .shop-card .item-row{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--row-line)}
 .shop-card .item-row:last-child{border-bottom:0}
 .shop-card .item-row .item{flex:1;min-width:0;border-bottom:0;padding:10px 0}

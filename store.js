@@ -17,6 +17,7 @@ const KINDS = new Set(['tx', 'menu', 'list', 'settings', 'doc']); // строк�
 const FULL_EVERY_MS = 7 * 86400000;    // полная сверка раз в неделю
 const TOMB_KEEP_MS = 14 * 86400000;    // пометки об удалении живут 14 дней, потом строка удаляется совсем
 const BATCH = 40;
+const CLOSE_BATCH = 8;                  // закрытие месяца удаляет много строк; короткие пакеты надёжнее для телефона и функции
 const PAGE = 1000;
 const SPECIAL = new Set(['transactions', 'lists', 'menu', 'settings', 'people', 'accounts', 'categories', 'history_json', 'updatedAt']);
 const MENU_PARTS = new Set(['months', 'weeks', 'purchases', 'dishes']);
@@ -505,7 +506,8 @@ export function createSync({ api, storage, getState, setState, now = () => Date.
       if (!triedStr) sentBeforeStr = sent;
       const ops = buildOps();
       if (!ops.length) break;
-      const chunk = ops.slice(0, BATCH);
+      const batchSize = Math.max(1, Math.min(BATCH, Number(opts.batchSize) || BATCH));
+      const chunk = ops.slice(0, batchSize);
       const res = await api.batch(chunk.map((o) => ({ method: o.method, id: o.id, data: o.data })), opts);
       const results = res.results || [];
       let failed = null;
@@ -611,7 +613,9 @@ export function createSync({ api, storage, getState, setState, now = () => Date.
     let sent = 0;
     let requests = first.requests;
     try {
-      const pushed = await push();
+      // Явное закрытие месяца суммирует выбранные операции и ставит их строки в очередь на физическое удаление.
+      // Это отдельный подтверждённый сценарий; короткие пакеты не попадают под защиту от случайной массовой очистки.
+      const pushed = await push({ batchSize: CLOSE_BATCH });
       sent = pushed.sent;
       requests += pushed.requests;
       meta.lastOk = now();

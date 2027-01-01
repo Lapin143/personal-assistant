@@ -56,6 +56,7 @@ body {
 }
 button, input, select, textarea { font: inherit; color: inherit; }
 .hidden { display: none !important; }
+.form [hidden] { display: none !important; }
 
 .app { max-width: 720px; margin: 0 auto; padding: 0 14px 40px; }
 
