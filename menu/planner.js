@@ -93,7 +93,6 @@ function setDay(iso, patch) {
   const mon = mondayOf(iso);
   const w = weekOf(mon);
   w.days[iso] = { ...(w.days[iso] || {}), ...patch };
-  const w = M().weeks[mon];
   if (w && w.status === 'confirmed') w.listDirty = true;
 }
 
