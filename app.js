@@ -1,10 +1,10 @@
 import { plannerHtml, plannerBind, plannerInit, plannerSummaryHtml } from './menu/planner.js?v=b15';
 import { featuresInit, ensureData, linkCarOps, CAR_CATEGORY, finTabHtml, isFinExtraTab, FIN_TABS, dashTop, cushionHtml, cushionGoalRow, categoryLimitInfo, extraReminders,
   viewLists, FEATURE_ADD, FEATURE_ACTIONS, logEvent,
-  remView, pendingIncomes, pendingIncomeHtml, EXTRA_ADD, EXTRA_ACTIONS_ALL } from './features.js?v=c13';
+  remView, pendingIncomes, pendingIncomeHtml, EXTRA_ADD, EXTRA_ACTIONS_ALL } from './features.js?v=c14';
 import { api, authEnabled, signIn, signOutLocal, validToken, getSession, setAuthLostHandler, economyMode } from './api.js?v=c3';
 import { createSync, allOps, isClosed } from './store.js?v=c10';
-import { iso, todayIso, daysBetween, upcoming, monthSummary, goalPct } from './core.js?v=c3';
+import { iso, todayIso, daysBetween, upcoming, monthSummary, goalPct } from './core.js?v=c4';
 
 // ---------- помощники ----------
 const $ = (sel) => document.querySelector(sel);
@@ -238,6 +238,163 @@ function pendingPaymentsHtml() {
 }
 function pendingHtml() { return pendingIncomeHtml() + pendingPaymentsHtml(); }
 
+// ---------- графики рассрочки ----------
+const paidInstallmentAmount = (p) => (p.records || []).reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+const installmentRemaining = (p) => Math.max(0, (Number(p.amount) || 0) - paidInstallmentAmount(p));
+function monthDateAfter(date, months) {
+  const [y, m, d] = date.split('-').map(Number);
+  const target = new Date(y, m - 1 + months, 1);
+  const last = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  target.setDate(Math.min(d, last));
+  return iso(target);
+}
+
+function installmentCard(d) {
+  const payments = d.payments || [];
+  const paid = payments.reduce((sum, p) => sum + paidInstallmentAmount(p), 0);
+  const total = Number(d.total) || 0;
+  const left = Math.max(0, total - paid);
+  const complete = payments.filter((p) => installmentRemaining(p) <= 0.009).length;
+  const next = payments.map((p, i) => ({ p, i })).filter(({ p }) => installmentRemaining(p) > 0.009)
+    .sort((a, b) => String(a.p.date).localeCompare(String(b.p.date)))[0];
+  const pct = total > 0 ? Math.min(100, Math.round(paid / total * 100)) : 0;
+  const rows = payments.map((p, i) => {
+    const due = installmentRemaining(p);
+    const records = p.records || [];
+    const status = due <= 0.009 ? 'Оплачен' : records.length ? 'Частично оплачен' : p.date < todayIso() ? 'Просрочен' : 'Ожидает оплаты';
+    return `<div class="li installment-row">
+      <div class="main"><div class="t">Платёж ${i + 1} · ${fmtDate(p.date)}</div>
+        <div class="s">${status} · по графику ${money(p.amount)}${records.length ? ` · внесено ${records.map((r) => `${money(r.amount)} (${fmtDate(r.date)})`).join(', ')}` : ''}</div></div>
+      ${due > 0.009 ? `<button class="btn soft" data-act="payInstallment" data-id="${d.id}" data-pid="${p.id}">Внести ${money(due)}</button>` : `<span class="pill pill-confirmed">Готово</span>`}
+    </div>`;
+  }).join('');
+  return `<section class="card installment-card">
+    <div class="row" style="justify-content:space-between;gap:8px"><div class="setting-title" style="margin:0">${esc(d.title)}</div>
+      <button class="icon-btn" data-act="editInstallment" data-id="${d.id}" aria-label="Изменить график">${svg('edit', 18)}</button></div>
+    <div class="installment-totals"><div><span>Общая сумма</span><b>${money(total)}</b></div><div><span>Внесено</span><b class="pos">${money(paid)}</b></div><div><span>Осталось</span><b>${money(left)}</b></div></div>
+    <div class="goal-track" role="progressbar" aria-label="Внесено ${pct}%" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>
+    <p class="note">${complete} из ${payments.length} платежей внесено${next ? ` · следующий ${fmtDate(next.p.date)} — ${money(installmentRemaining(next.p))}` : ' · график оплачен'}</p>
+    ${rows}</section>`;
+}
+
+function installmentsHtml() {
+  const list = (S.debts || []).filter((d) => d.kind === 'installment');
+  return `<div class="row" style="justify-content:flex-end;margin-bottom:8px"><button class="btn" data-act="addInstallment">+ Рассрочка</button></div>
+    ${list.length ? list.map(installmentCard).join('') : '<div class="card empty">Добавьте рассрочку и внесите даты и суммы платежей.</div>'}`;
+}
+
+function installmentEditorRow(p, index) {
+  const hasRecords = (p.records || []).length > 0;
+  return `<div class="installment-edit-row" data-pid="${esc(p.id)}">
+    <div class="installment-edit-head"><b>Платёж ${index + 1}</b>
+      <button type="button" class="icon-btn" data-remove-plan ${hasRecords ? 'disabled aria-disabled="true"' : ''} aria-label="Удалить платёж">${X}</button></div>
+    <label class="field">Дата платежа<input type="date" data-plan-date value="${esc(p.date || '')}"></label>
+    <label class="field">Сумма<input type="number" inputmode="decimal" min="0" step="0.01" data-plan-amount value="${p.amount ?? ''}"></label>
+    ${hasRecords ? '<p class="note">По этому платежу уже есть внесённые суммы; удалить его нельзя.</p>' : ''}</div>`;
+}
+
+function openInstallmentEditor(id = '') {
+  const debt = id ? (S.debts || []).find((d) => d.id === id && d.kind === 'installment') : null;
+  if (id && !debt) return toast('Рассрочка не найдена');
+  const payments = debt ? debt.payments.map((p) => ({ ...p, records: p.records || [] }))
+    : Array.from({ length: 6 }, (_, i) => ({ id: uid(), date: monthDateAfter(todayIso(), 3 * (i + 1)), amount: '', records: [] }));
+  const expenseCats = S.categories.expense || [];
+  const defaultCategory = debt?.category || expenseCats.find((c) => /жиль[её]/i.test(c)) || 'Жильё';
+  $('#modal-title').textContent = debt ? 'Изменить рассрочку' : 'Новая рассрочка';
+  $('#modal-body').innerHTML = `<div class="form installment-editor">
+    <label class="field" for="ins-title">Название</label><input id="ins-title" value="${esc(debt?.title || 'Рассрочка за квартиру')}">
+    <label class="field" for="ins-total">Общая сумма долга</label><input id="ins-total" type="number" inputmode="decimal" min="0" step="0.01" value="${debt?.total ?? ''}">
+    <label class="field" for="ins-category">Категория расходов</label><select id="ins-category">${[...new Set([...expenseCats, defaultCategory])].map((c) => `<option value="${esc(c)}" ${c === defaultCategory ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+    <p class="setting-desc">Добавьте даты и суммы. По умолчанию подготовлены 6 дат с интервалом в 3 месяца; их можно изменить. Сумма графика должна равняться общему долгу.</p>
+    <div id="ins-plan-rows">${payments.map(installmentEditorRow).join('')}</div>
+    <div class="row" style="gap:8px;margin:8px 0"><button type="button" class="btn soft" id="ins-add-row">+ Платёж</button><button type="button" class="btn soft" id="ins-split-total">Распределить сумму поровну</button></div>
+    ${debt && payments.some((p) => (p.records || []).length) ? '' : debt ? `<button type="button" class="btn soft" id="ins-delete">Удалить рассрочку</button>` : ''}
+    <button type="button" class="btn block" id="ins-save">Сохранить график</button></div>`;
+  $('#modal').classList.remove('hidden');
+  const root = $('#modal-body');
+  const rows = root.querySelector('#ins-plan-rows');
+  root.querySelector('#ins-add-row').onclick = () => {
+    const dates = [...rows.querySelectorAll('[data-plan-date]')].map((x) => x.value).filter(Boolean).sort();
+    const base = dates[dates.length - 1] || todayIso();
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = installmentEditorRow({ id: uid(), date: monthDateAfter(base, 3), amount: '', records: [] }, rows.children.length);
+    rows.appendChild(wrapper.firstElementChild);
+    bindRemove();
+  };
+  const bindRemove = () => rows.querySelectorAll('[data-remove-plan]').forEach((button) => {
+    button.onclick = () => { if (!button.disabled) { button.closest('.installment-edit-row').remove(); renumberRows(); } };
+  });
+  const renumberRows = () => rows.querySelectorAll('.installment-edit-row').forEach((row, i) => { row.querySelector('b').textContent = `Платёж ${i + 1}`; });
+  bindRemove();
+  root.querySelector('#ins-split-total').onclick = () => {
+    const total = parseFloat(String(root.querySelector('#ins-total').value).replace(',', '.'));
+    const amountFields = [...rows.querySelectorAll('[data-plan-amount]')];
+    if (!total || total <= 0 || !amountFields.length) return toast('Сначала введите общую сумму долга');
+    const cents = Math.round(total * 100);
+    const each = Math.floor(cents / amountFields.length);
+    let assigned = 0;
+    amountFields.forEach((field, i) => {
+      const value = i === amountFields.length - 1 ? cents - assigned : each;
+      field.value = (value / 100).toFixed(2);
+      assigned += value;
+    });
+  };
+  if ($('#ins-delete')) $('#ins-delete').onclick = () => {
+    if (!confirm('Удалить этот график рассрочки? История уже внесённых платежей в финансах останется.')) return;
+    S.debts = S.debts.filter((d) => d.id !== debt.id);
+    save(); closeModal(); render();
+  };
+  root.querySelector('#ins-save').onclick = () => {
+    const title = root.querySelector('#ins-title').value.trim();
+    const total = parseFloat(String(root.querySelector('#ins-total').value).replace(',', '.'));
+    if (!title || !total || total <= 0) return toast('Укажите название и общую сумму');
+    const nextPayments = [...rows.querySelectorAll('.installment-edit-row')].map((row) => {
+      const date = row.querySelector('[data-plan-date]').value;
+      const amount = parseFloat(String(row.querySelector('[data-plan-amount]').value).replace(',', '.'));
+      const old = payments.find((p) => p.id === row.dataset.pid);
+      return { id: row.dataset.pid, date, amount, records: old?.records || [] };
+    });
+    if (!nextPayments.length || nextPayments.some((p) => !p.date || !p.amount || p.amount <= 0)) return toast('Укажите дату и положительную сумму для каждого платежа');
+    const scheduled = nextPayments.reduce((sum, p) => sum + p.amount, 0);
+    if (Math.round(scheduled * 100) !== Math.round(total * 100)) return toast('Сумма платежей по графику должна совпадать с общим долгом');
+    const alreadyPaid = nextPayments.reduce((sum, p) => sum + paidInstallmentAmount(p), 0);
+    if (alreadyPaid > total + 0.009 || nextPayments.some((p) => paidInstallmentAmount(p) > p.amount + 0.009)) return toast('Нельзя уменьшить сумму ниже уже внесённой');
+    if (debt) Object.assign(debt, { title, total, category: root.querySelector('#ins-category').value, payments: nextPayments });
+    else S.debts.push({ id: uid(), kind: 'installment', title, total, category: root.querySelector('#ins-category').value, payments: nextPayments });
+    save(); closeModal(); render();
+  };
+}
+
+function openInstallmentPayment(debtId, paymentId) {
+  const debt = S.debts.find((d) => d.id === debtId && d.kind === 'installment');
+  const payment = debt && debt.payments.find((p) => p.id === paymentId);
+  if (!debt || !payment) return toast('Платёж не найден');
+  const due = installmentRemaining(payment);
+  const remainingDebt = Math.max(0, Number(debt.total) - debt.payments.reduce((sum, p) => sum + paidInstallmentAmount(p), 0));
+  const max = Math.min(due, remainingDebt);
+  $('#modal-title').textContent = `Платёж по рассрочке: ${debt.title}`;
+  $('#modal-body').innerHTML = `<div class="form">
+    <p class="setting-desc">По графику: ${money(payment.amount)} · осталось внести по этому платежу: ${money(due)}.</p>
+    <label class="field" for="ins-pay-amount">Фактически внесено</label><input id="ins-pay-amount" type="number" inputmode="decimal" min="0.01" max="${max}" step="0.01" value="${max}">
+    <label class="field" for="ins-pay-date">Дата оплаты</label><input id="ins-pay-date" type="date" value="${todayIso()}">
+    <button class="btn block" id="ins-pay-save">Записать оплату</button></div>`;
+  $('#modal').classList.remove('hidden');
+  $('#ins-pay-save').onclick = () => {
+    const amount = parseFloat(String($('#ins-pay-amount').value).replace(',', '.'));
+    const date = $('#ins-pay-date').value;
+    if (!amount || amount <= 0 || amount > max + 0.009 || !date) return toast('Проверьте сумму и дату платежа');
+    const recordId = uid();
+    const txId = uid();
+    payment.records ||= [];
+    payment.records.push({ id: recordId, amount, date, txId });
+    S.transactions.push({ id: txId, type: 'expense', amount, date, category: debt.category || 'Прочее', personId: '', private: false,
+      note: `${debt.title} · платёж ${debt.payments.indexOf(payment) + 1} из ${debt.payments.length}`,
+      installmentId: debt.id, installmentPaymentId: payment.id, installmentRecordId: recordId });
+    logEvent(`Платёж по рассрочке «${debt.title}»: ${money(amount)}`);
+    save(); closeModal(); render();
+  };
+}
+
 // ---------- разделы ----------
 function viewDash() {
   const tomorrowDate = new Date();
@@ -278,6 +435,7 @@ function viewFin() {
   const tabs = `<div class="tabline">${[['ops', 'Операции'], ['rec', 'Регулярные'], ...FIN_TABS]
     .map(([v, l]) => `<button class="${FIN_TAB === v ? 'active' : ''}" data-act="finTab" data-v="${v}">${l}</button>`).join('')}</div>`;
 
+  if (FIN_TAB === 'installments') return top + stats + tabs + installmentsHtml();
   if (isFinExtraTab(FIN_TAB)) return top + stats + tabs + finTabHtml(FIN_TAB, FIN_MONTH);
   let body = '';
   if (FIN_TAB === 'ops') {
@@ -677,6 +835,7 @@ const ADD = {
       category: o.category, personId: o.personId, active: true });
     return null;
   }),
+  addInstallment: () => { openInstallmentEditor(); return false; },
   addGoal: () => openForm('Новая цель', [
     { k: 'title', t: 'text', l: 'Название' },
     { k: 'target', t: 'number', l: 'Нужная сумма' },
@@ -747,9 +906,16 @@ const ACTIONS = {
   opsToggle: () => { OPS_EXPANDED = !OPS_EXPANDED; },
   finTab: (d) => { FIN_TAB = d.v; },
   recKind: (d) => { REC_KIND = d.v; },
+  editInstallment: (d) => { openInstallmentEditor(d.id); return false; },
+  payInstallment: (d) => { openInstallmentPayment(d.id, d.pid); return false; },
   goalKind: (d) => { GOAL_KIND = d.v; },
   del: (d) => {
     if (!confirm('Удалить запись?')) return false;
+    if (d.coll === 'transactions') {
+      for (const debt of S.debts || []) for (const payment of debt.payments || []) {
+        payment.records = (payment.records || []).filter((record) => record.txId !== d.id);
+      }
+    }
     S[d.coll] = S[d.coll].filter((x) => x.id !== d.id);
   },
   // Правка уже внесённой операции: те же поля, что при создании, с текущими значениями.
@@ -769,8 +935,13 @@ const ACTIONS = {
     ], (o) => {
       if (!o.amount || o.amount <= 0) return 'Введите сумму';
       if (!o.date) return 'Укажите дату';
+      if (t.installmentRecordId && o.type !== 'expense') return 'Платёж по рассрочке должен оставаться расходом';
       Object.assign(t, { type: o.type, amount: o.amount, date: o.date, category: o.category || 'Прочее', personId: o.personId, note: o.note });
       if (o.type === 'expense' && o.category === CAR_CATEGORY && o.carId) t.carId = o.carId; else delete t.carId;
+      if (t.installmentRecordId) for (const debt of S.debts || []) for (const payment of debt.payments || []) {
+        const record = (payment.records || []).find((x) => x.id === t.installmentRecordId);
+        if (record) { record.amount = o.amount; record.date = o.date; }
+      }
       logEvent(`Изменена операция: ${money(o.amount)} · ${o.category || 'Прочее'}`);
       return null;
     });

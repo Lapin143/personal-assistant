@@ -1,5 +1,5 @@
 // Общая логика «Ассистента». Без DOM: используется и в браузере, и в скрипте уведомлений.
-import { allOps } from './store.js?v=c3';
+import { allOps } from './store.js?v=c10';
 
 export const iso = (d) => {
   const z = new Date(d);
@@ -48,8 +48,17 @@ export function upcoming(data, today, days = 30) {
   for (const p of (data.recurring || []).filter((x) => x.active)) {
     push(nextDayOfMonth(p.day, today), `Платёж: ${p.title}`, 'payment', { amount: p.amount, personId: p.personId });
   }
-  for (const d of (data.debts || []).filter((x) => x.remaining > 0)) {
-    push(nextDayOfMonth(d.dueDay, today), `Кредит: ${d.title}`, 'payment', { amount: d.monthly });
+  for (const d of data.debts || []) {
+    if (d.kind === 'installment') {
+      for (let i = 0; i < (d.payments || []).length; i++) {
+        const p = d.payments[i];
+        const paid = (p.records || []).reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+        const amount = Math.max(0, (Number(p.amount) || 0) - paid);
+        if (amount > 0) push(p.date, `Рассрочка: ${d.title} · платёж ${i + 1}`, 'payment', { amount });
+      }
+    } else if (d.remaining > 0) {
+      push(nextDayOfMonth(d.dueDay, today), `Кредит: ${d.title}`, 'payment', { amount: d.monthly });
+    }
   }
   for (const d of data.documents || []) {
     push(d.expires, `Истекает: ${d.title}`, 'docs', { personId: d.personId });

@@ -1,8 +1,8 @@
 // Новые разделы «Ассистента»: бюджет и лимиты, прогноз, подушка безопасности,
 // чеки (PDF, CSV, TXT, фото), голосовой ввод, списки, идеи и поездки, подарки, шаги, лента и отчёт.
 // Модуль не знает о DOM приложения напрямую: всё нужное передаётся через featuresInit(ctx).
-import { addDays, daysBetween } from './core.js?v=c3';
-import { allOps } from './store.js?v=c3';
+import { addDays, daysBetween } from './core.js?v=c4';
+import { allOps } from './store.js?v=c10';
 
 let F = null;
 const S = () => F.S();
@@ -146,6 +146,7 @@ export function ensureData(s) {
   s.confirmed ||= {};
   s.incomes ||= [];
   s.incomeConfirmed ||= {};
+  s.debts ||= [];
   s.remCats ||= REM_CATS_DEFAULT();
 }
 
@@ -188,7 +189,7 @@ export function cushionHtml() {
 }
 
 // ---------- Финансы: бюджет, год, отчёт ----------
-export const FIN_TABS = [['budget', 'Бюджет'], ['year', 'Год']];
+export const FIN_TABS = [['budget', 'Бюджет'], ['year', 'Год'], ['installments', 'Рассрочки']];
 export const isFinExtraTab = (tab) => FIN_TABS.some(([v]) => v === tab);
 
 export function finTabHtml(tab, month) {
@@ -547,7 +548,16 @@ function eventsOfMonth(ym) {
     }
   }
   for (const x of s.recurring) if (x.active) add(at(x.day), 'pay', x.title, x.amount, { personId: x.personId });
-  for (const d of s.debts) if (d.remaining > 0) add(at(d.dueDay || 10), 'pay', `Кредит: ${d.title}`, d.monthly);
+  for (const d of s.debts) {
+    if (d.kind === 'installment') {
+      for (let i = 0; i < (d.payments || []).length; i++) {
+        const p = d.payments[i];
+        const paid = (p.records || []).reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+        const left = Math.max(0, (Number(p.amount) || 0) - paid);
+        if (left > 0 && String(p.date || '').startsWith(ym)) add(p.date, 'pay', `Рассрочка: ${d.title} · платёж ${i + 1}`, left);
+      }
+    } else if (d.remaining > 0) add(at(d.dueDay || 10), 'pay', `Кредит: ${d.title}`, d.monthly);
+  }
   for (const i of s.incomes) if (i.active) add(at(i.day), 'income', i.title, i.amount, { id: i.id, coll: 'incomes', personId: i.personId });
   return out;
 }

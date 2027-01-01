@@ -329,3 +329,17 @@
 .car-due{font-size:13px;color:var(--muted,#7a837f)}
 .car-due.warn-text{color:#c27a1a;font-weight:600}
 .car-due.neg{font-weight:600}
+.installment-card{margin-bottom:12px}
+.installment-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0 8px}
+.installment-totals>div{display:grid;gap:3px;min-width:0}
+.installment-totals span{font-size:12px;color:var(--muted)}
+.installment-totals b{font-size:14px;overflow-wrap:anywhere}
+.installment-row{gap:8px;align-items:center}
+.installment-row .main{min-width:0}
+.installment-row .btn{flex:0 0 auto;white-space:nowrap}
+.installment-edit-row{padding:10px 12px;margin:8px 0;border:1px solid var(--row-line);border-radius:12px;background:var(--surface)}
+.installment-edit-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.installment-edit-row input{width:100%;padding:10px;border:1px solid var(--row-line);border-radius:10px;background:var(--surface);color:inherit;font:inherit}
+.installment-edit-row .field{margin-top:6px}
+.installment-editor .setting-desc{margin:4px 0 8px}
+@media(max-width:420px){.installment-totals{gap:5px}.installment-totals b{font-size:12px}.installment-row .btn{font-size:12px;padding:7px 9px}}
